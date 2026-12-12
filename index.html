@@ -5,6 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#e7ebf4" />
     <title>Личный кабинет обучающегося — МАУ</title>
+    <script>
+      // Совместимость: ссылки вида /lk/#/study/gradebook (hash-роутинг)
+      // превращаем в обычный путь /lk/study/gradebook.
+      if (window.location.hash.indexOf('#/') === 0) {
+        window.history.replaceState(
+          null,
+          '',
+          window.location.pathname.replace(/\/$/, '') +
+            window.location.hash.slice(1) +
+            window.location.search,
+        );
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -1,72 +1,121 @@
-import {writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {dirname, join} from 'node:path';
 
 import {defineConfig, type Plugin} from 'vite';
 import react from '@vitejs/plugin-react';
 
 /**
- * GitHub Pages не поддерживает серверный rewrite, поэтому любой «красивый» путь
- * отдаётся с HTTP-статусом 404. Для приложения это ломает пересылку ссылок:
- * мессенджеры и встроенные браузеры видят 404 и не показывают страницу.
+ * GitHub Pages не умеет SPA-rewrite: любой путь без реального файла отдаётся
+ * с HTTP-статусом 404. Из-за этого ссылка вида /lk/dashboard открывалась, но
+ * мессенджеры и встроенные браузеры видели 404 и страницу не показывали.
  *
- * Поэтому роутинг переведён на хеш (см. src/main.tsx), а этот плагин генерирует
- * 404.html с редиректом: старые ссылки вида /lk/study/gradebook продолжают
- * работать и превращаются в /lk/#/study/gradebook.
+ * Решение: маршруты у приложения статичные (SECTIONS в src/app/navigation.ts),
+ * поэтому на сборке создаём для каждого маршрута настоящую папку с index.html.
+ * Тогда /lk/dashboard/index.html существует и Pages отдаёт 200.
  */
-function spaFallback(): Plugin {
+function collectRoutes(navigationSource: string): string[] {
+    const routes = new Set<string>(['/login']);
+
+    let sectionPath: string | null = null;
+    let inSubsections = false;
+
+    for (const line of navigationSource.split('\n')) {
+        const pathMatch = line.match(/path:\s*'(\/[^']*)'/);
+
+        if (pathMatch && !inSubsections) {
+            sectionPath = pathMatch[1];
+            routes.add(sectionPath);
+            continue;
+        }
+
+        if (/subsections:\s*\[/.test(line)) {
+            inSubsections = true;
+            continue;
+        }
+
+        if (inSubsections) {
+            if (/^\s*\],?\s*$/.test(line)) {
+                inSubsections = false;
+                continue;
+            }
+
+            const idMatch = line.match(/\{\s*id:\s*'([^']+)'/);
+
+            if (idMatch && sectionPath) {
+                routes.add(`${sectionPath}/${idMatch[1]}`);
+            }
+        }
+    }
+
+    return [...routes].sort();
+}
+
+function routeShells(): Plugin {
     let outDir = 'dist';
-    let base = '/';
+    let root = process.cwd();
 
     return {
-        name: 'spa-fallback',
+        name: 'route-shells',
         apply: 'build',
         configResolved(config) {
             outDir = config.build.outDir;
-            base = config.base;
+            root = config.root;
         },
         closeBundle() {
-            const html = `<!doctype html>
+            const indexPath = join(outDir, 'index.html');
+
+            if (!existsSync(indexPath)) {
+                return;
+            }
+
+            const routes = collectRoutes(
+                readFileSync(join(root, 'src/app/navigation.ts'), 'utf8'),
+            );
+
+            for (const route of routes) {
+                const file = join(outDir, route, 'index.html');
+                mkdirSync(dirname(file), {recursive: true});
+                copyFileSync(indexPath, file);
+            }
+
+            // Неизвестные пути: Pages отдаст этот файл со статусом 404,
+            // скрипт уводит пользователя на корень приложения.
+            writeFileSync(join(outDir, '404.html'), notFoundPage());
+
+            console.log(`route-shells: создано ${routes.length} маршрутов`);
+        },
+    };
+}
+
+function notFoundPage() {
+    return `<!doctype html>
 <html lang="ru">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Личный кабинет обучающегося — МАУ</title>
     <script>
-      // Превращаем /lk/study/gradebook в /lk/#/study/gradebook.
-      (function () {
-        var base = ${JSON.stringify(base)};
-        var rest = window.location.pathname.slice(base.length - 1) || '/';
-        var hash = window.location.hash.replace(/^#/, '');
-
-        if (hash.charAt(0) === '/') {
-          rest = hash;
-        } else if (rest.indexOf('/404.html') === 0) {
-          rest = '/';
-        }
-
-        if (rest.charAt(0) !== '/') {
-          rest = '/' + rest;
-        }
-
-        window.location.replace(base + '#' + rest + window.location.search);
-      })();
+      // Старые ссылки вида /lk/#/study/gradebook -> /lk/study/gradebook.
+      if (window.location.hash.indexOf('#/') === 0) {
+        window.location.replace(
+          '/lk/' + window.location.hash.slice(2) + window.location.search,
+        );
+      } else {
+        window.location.replace('/lk/');
+      }
     </script>
   </head>
   <body>
-    <p>Перенаправление… <a href="${base}">Открыть личный кабинет</a></p>
+    <p>Перенаправление… <a href="/lk/">Открыть личный кабинет</a></p>
   </body>
 </html>
 `;
-
-            writeFileSync(join(outDir, '404.html'), html);
-        },
-    };
 }
 
 export default defineConfig({
     // Репозиторий называется lk, поэтому сайт живёт по адресу /lk/.
     base: '/lk/',
-    plugins: [react(), spaFallback()],
+    plugins: [react(), routeShells()],
     server: {
         port: 5173,
         host: true,

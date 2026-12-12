@@ -1,6 +1,6 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import {HashRouter} from 'react-router-dom';
+import {BrowserRouter} from 'react-router-dom';
 
 import {MobileProvider, ToasterComponent, ToasterProvider} from '@gravity-ui/uikit';
 
@@ -22,12 +22,13 @@ function Root() {
             <MobileProvider mobile={isMobile}>
                 <ToasterProvider toaster={toaster}>
                     <AuthProvider>
-                        {/* HashRouter: GitHub Pages не умеет отдавать SPA по произвольному
-                            пути, из-за чего такие ссылки отвечали 404 и ломались при
-                            пересылке в мессенджерах. С хешем всегда отдаётся 200. */}
-                        <HashRouter>
+                        {/* BrowserRouter: приложение живёт в подпапке /lk/, поэтому
+                            basename обязателен — иначе роутер уводит ссылки на корень
+                            домена, а там 404. Папки с index.html для маршрутов создаёт
+                            сборка (см. vite.config.ts). */}
+                        <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/+$/, '')}>
                             <App />
-                        </HashRouter>
+                        </BrowserRouter>
                     </AuthProvider>
                     <ToasterComponent />
                 </ToasterProvider>
